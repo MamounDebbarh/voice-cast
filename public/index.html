@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>voice-cast</title>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 42rem; margin: 2rem auto; padding: 0 1rem; }
+  textarea { width: 100%; box-sizing: border-box; font: 14px monospace; }
+  audio { width: 100%; }
+  .failed, #message { color: #b00020; }
+</style>
+<h1>voice-cast</h1>
+<form id="form">
+  <label for="script">Script (<code>[speaker] line</code>)</label>
+  <textarea id="script" rows="8">[host] Welcome to the demo show.
+[guest] Happy to be here!
+[host] Let's get started.</textarea>
+  <button id="button">Render</button>
+</form>
+<p id="message" role="alert"></p>
+<p id="progress" aria-live="polite"></p>
+<ol id="segments"></ol>
+<audio id="player" controls hidden></audio>
+<script>
+  const $ = (id) => document.getElementById(id);
+
+  async function api(path, options) {
+    const response = await fetch(path, options);
+    const body = await response.json();
+    if (!response.ok) throw new Error(body.error);
+    return body;
+  }
+
+  function show(job) {
+    const { completed, total } = job.progress;
+    $("progress").textContent = `${job.status}: ${completed}/${total} segments`;
+    $("segments").replaceChildren(...job.segments.map((segment) => {
+      const item = document.createElement("li");
+      item.textContent = `[${segment.speaker}] ${segment.text} (${segment.status})`;
+      item.className = segment.status;
+      return item;
+    }));
+  }
+
+  $("form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    $("button").disabled = true;
+    $("player").hidden = true;
+    $("message").textContent = "";
+    $("progress").textContent = "";
+    $("segments").replaceChildren();
+    try {
+      let job = await api("/render", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ script: $("script").value }),
+      });
+      show(job);
+      while (job.status === "running") {
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        job = await api(`/jobs/${job.id}`);
+        show(job);
+      }
+      if (job.status === "failed") throw new Error(job.error);
+      $("player").src = `/jobs/${job.id}/audio`;
+      $("player").hidden = false;
+    } catch (error) {
+      $("message").textContent = error.message;
+    } finally {
+      $("button").disabled = false;
+    }
+  });
+</script>
+</html>
